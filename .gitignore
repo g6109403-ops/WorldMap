@@ -1,0 +1,15 @@
+﻿bin/
+obj/
+dist/
+build/
+.venv/
+__pycache__/
+*.pyc
+*.spec
+*.user
+.vs/
+.env
+node_modules/
+artifacts/
+
+playwright-report/
