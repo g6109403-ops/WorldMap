@@ -3,7 +3,7 @@ import { test, expect, place, reload, mapState, markers, markerFor, mockNetwork 
 test.describe('Carte interactive', () => {
   test('la carte se charge avec ses tuiles et ses contrôles', async ({ page, server }) => {
     const tiles: string[] = [];
-    page.on('request', (r) => /stadiamaps|openstreetmap|arcgisonline/.test(r.url()) && tiles.push(r.url()));
+    page.on('request', (r) => /stadiamaps|openstreetmap|arcgisonline|cartocdn/.test(r.url()) && tiles.push(r.url()));
     await mockNetwork(page);
     await page.goto(server.url);
     await expect(page.locator('.app[data-ready="true"]')).toBeVisible();

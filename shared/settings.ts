@@ -20,6 +20,8 @@ export interface MarkerSettings {
 export interface Settings {
   theme: 'dark' | 'light';
   basemap: Basemap;
+  /** Clé API Stadia Maps personnelle (optionnelle) : active les fonds Stadia « Alidade Smooth ». */
+  stadiaApiKey: string;
   markers: MarkerSettings;
   visibleCategories: CategoryId[];
   showTripRoutes: boolean;
@@ -32,6 +34,7 @@ export const MARKER_SIZE_LIMITS = { min: 10, max: 96 };
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
   basemap: 'auto',
+  stadiaApiKey: '',
   markers: {
     durationSizing: true,
     scale: 'log',
@@ -70,6 +73,7 @@ export function normalizeSettings(raw: unknown): Settings {
   return {
     theme: pick(r.theme, ['dark', 'light'] as const, d.theme),
     basemap: pick(r.basemap, ['auto', 'dark', 'light', 'osm', 'satellite'] as const, d.basemap),
+    stadiaApiKey: typeof r.stadiaApiKey === 'string' && /^[\w-]{0,100}$/.test(r.stadiaApiKey.trim()) ? r.stadiaApiKey.trim() : d.stadiaApiKey,
     markers: {
       durationSizing: typeof m.durationSizing === 'boolean' ? m.durationSizing : d.markers.durationSizing,
       scale: pick(m.scale, ['log', 'sqrt', 'steps'] as const, d.markers.scale),

@@ -18,5 +18,5 @@
     "types": ["node", "vite/client"],
     "paths": { "@shared/*": ["./shared/*"] }
   },
-  "include": ["shared", "server", "client/src", "tests", "vite.config.ts", "playwright.config.ts"]
+  "include": ["shared", "server", "client/src", "electron", "tests", "vite.config.ts", "playwright.config.ts", "playwright.desktop.config.ts"]
 }

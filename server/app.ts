@@ -11,7 +11,7 @@ import { placeInputSchema, tripInputSchema, tripPlacesSchema } from './schemas.t
 import { buildBackupData, cleanupOrphans, importBackup, parseBackupJson, readZipBackup, writeZipBackup } from './backup.ts';
 import { createGeocoder } from './geocode.ts';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '2.0.0';
 
 export interface AppOptions {
   dataDir: string;

@@ -1,45 +1,20 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
+import { Loader2, RefreshCw, WifiOff } from 'lucide-react';
 import { filterPlaces, useStore } from '../store.ts';
 import { markerSize } from '@shared/markerSize.ts';
-import { MARKER_SIZE_LIMITS, type Settings } from '@shared/settings.ts';
+import { MARKER_SIZE_LIMITS } from '@shared/settings.ts';
 import { draftIcon, placeIcon, searchIcon } from '../lib/markerIcon.ts';
-
-interface TileDef {
-  url: string;
-  attribution: string;
-  subdomains?: string;
-  maxZoom: number;
-  /** Couche d'étiquettes superposée (optionnelle) */
-  overlay?: string;
-  /** Fournisseur de secours si les tuiles ne se chargent pas */
-  fallback?: TileKey;
-}
-type TileKey = 'dark' | 'light' | 'osm' | 'satellite' | 'esriDark';
-
-const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>';
-const STADIA_ATTR = `&copy; <a href="https://stadiamaps.com/" target="_blank">Stadia Maps</a> &copy; <a href="https://openmaptiles.org/" target="_blank">OpenMapTiles</a> ${OSM_ATTR}`;
-const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
-
-export const TILES: Record<TileKey, TileDef> = {
-  dark: { url: 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png', attribution: STADIA_ATTR, maxZoom: 20, fallback: 'esriDark' },
-  light: { url: 'https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png', attribution: STADIA_ATTR, maxZoom: 20, fallback: 'osm' },
-  osm: { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', attribution: OSM_ATTR, maxZoom: 19 },
-  satellite: {
-    url: `${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`,
-    overlay: `${ESRI}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`,
-    attribution: 'Imagerie &copy; Esri, Maxar, Earthstar Geographics',
-    maxZoom: 19,
-  },
-  esriDark: {
-    url: `${ESRI}/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}`,
-    overlay: `${ESRI}/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}`,
-    attribution: 'Fond &copy; Esri, HERE, Garmin, ' + OSM_ATTR,
-    maxZoom: 16,
-  },
-};
+import { MAX_ZOOM, ReliableTileLayer, TILES, resolveBasemap, tileOptions, type TileKey, type TileStatus } from '../lib/tiles.ts';
 
 const WORLD_VIEW: [number, number] = [25, 10];
+
+/** Nombre d'échecs consécutifs (sans aucun succès) au-delà duquel on bascule sur le fond de secours. */
+const FALLBACK_AFTER_FAILURES = 8;
+/** Délai avant d'afficher l'indicateur de chargement (évite le clignotement sur les chargements rapides). */
+const LOADING_HINT_DELAY_MS = 400;
+
+type MapStatus = 'idle' | 'loading' | 'error' | 'offline';
 
 /** Marges occupées par les panneaux flottants, pour centrer les lieux dans la zone réellement visible. */
 function insets(container: HTMLElement) {
@@ -68,10 +43,6 @@ function fitVisible(map: L.Map, container: HTMLElement, bounds: L.LatLngBoundsEx
   else map.fitBounds(bounds, { ...opts, animate: false });
 }
 
-export function resolveBasemap(s: Settings): TileKey {
-  return s.basemap === 'auto' ? (s.theme === 'dark' ? 'dark' : 'light') : s.basemap;
-}
-
 export default function MapView() {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -80,6 +51,9 @@ export default function MapView() {
   const draftRef = useRef<L.Marker | null>(null);
   const searchRef = useRef<L.Marker | null>(null);
   const fittedRef = useRef(false);
+  /** Relance des zones en échec (renseignée par l'effet du fond de carte). */
+  const retryRef = useRef<() => void>(() => undefined);
+  const [tileStatus, setTileStatus] = useState<MapStatus>('idle');
 
   const places = useStore((s) => s.places);
   const trips = useStore((s) => s.trips);
@@ -102,6 +76,9 @@ export default function MapView() {
       zoomControl: false,
       worldCopyJump: true,
       minZoom: 2,
+      // Limite fixe, commune à tous les fonds : au-delà de la résolution native d'un fournisseur,
+      // ses tuiles sont agrandies au lieu de disparaître (cause des zones vides en v1).
+      maxZoom: MAX_ZOOM,
       maxBounds: [[-88, -540], [88, 540]],
       maxBoundsViscosity: 0.8,
       zoomSnap: 0.5,
@@ -145,39 +122,104 @@ export default function MapView() {
     };
   }, []);
 
-  // ----- Fond de carte (avec bascule automatique vers un fournisseur de secours) -----
+  // ----- Fond de carte : nouvelles tentatives, bascule de secours, indicateur de chargement -----
   const basemap = resolveBasemap(settings);
+  const stadiaApiKey = settings.stadiaApiKey;
   useEffect(() => {
     const map = mapRef.current!;
-    let layers: L.TileLayer[] = [];
-    let cancelled = false;
+    const el = containerRef.current!;
+    const primary = basemap;
+    let layers: ReliableTileLayer[] = [];
+    let current: TileKey = primary;
+    let disposed = false;
+    let shown: MapStatus = 'idle';
+    let hintTimer = 0;
+
+    const show = (s: MapStatus) => {
+      shown = s;
+      setTileStatus(s);
+    };
+    // Agrège l'état de toutes les couches (fond + étiquettes) et met à jour l'indicateur
+    const report = () => {
+      if (disposed) return;
+      let pending = 0;
+      let failed = 0;
+      for (const l of layers) {
+        const s: TileStatus = l.status();
+        pending += s.pending;
+        failed += s.failed;
+      }
+      const next: MapStatus =
+        navigator.onLine === false && pending + failed > 0 ? 'offline' : failed > 0 ? 'error' : pending > 0 ? 'loading' : 'idle';
+      el.dataset.tiles = next;
+      if (next === 'loading') {
+        if (shown !== 'loading' && !hintTimer) {
+          hintTimer = window.setTimeout(() => {
+            hintTimer = 0;
+            if (!disposed && el.dataset.tiles === 'loading') show('loading');
+          }, LOADING_HINT_DELAY_MS);
+        }
+        return;
+      }
+      clearTimeout(hintTimer);
+      hintTimer = 0;
+      if (next !== shown) show(next);
+    };
+
     const apply = (key: TileKey) => {
       layers.forEach((l) => l.remove());
+      current = key;
       const t = TILES[key];
-      const base = L.tileLayer(t.url, { attribution: t.attribution, maxZoom: t.maxZoom, maxNativeZoom: t.maxZoom, crossOrigin: true });
+      const base = new ReliableTileLayer(
+        t.url,
+        tileOptions(t.nativeZoom, {
+          attribution: t.attribution,
+          className: `wm-base-layer ${t.className ?? ''}`.trim(),
+          ...(t.subdomains ? { subdomains: t.subdomains } : {}),
+          apiKey: stadiaApiKey,
+        } as L.TileLayerOptions),
+      );
       layers = [base];
-      if (t.overlay) layers.push(L.tileLayer(t.overlay, { maxZoom: 20, maxNativeZoom: t.maxZoom, pane: 'overlayPane', crossOrigin: true }));
-      layers.forEach((l) => l.addTo(map));
-      containerRef.current!.dataset.basemap = key;
-      if (t.fallback) {
-        let ok = 0;
-        let errors = 0;
-        base.on('tileload', () => ok++);
-        base.on('tileerror', () => {
-          errors++;
-          if (!cancelled && ok === 0 && errors >= 3) {
-            cancelled = true;
-            apply(t.fallback!);
-          }
-        });
+      if (t.overlay) {
+        layers.push(new ReliableTileLayer(t.overlay, tileOptions(t.overlayNativeZoom ?? t.nativeZoom, { pane: 'overlayPane', className: 'wm-label-layer' })));
       }
+      // Bascule sur le fond de secours si le fournisseur ne répond plus du tout (aucun succès entre-temps)
+      let failures = 0;
+      base.on('tileload', () => (failures = 0));
+      base.on('wmfailure', () => {
+        failures++;
+        if (t.fallback && !disposed && current === key && failures >= FALLBACK_AFTER_FAILURES && navigator.onLine !== false) {
+          apply(t.fallback);
+        }
+      });
+      for (const l of layers) {
+        l.on('wmstatus', report);
+        l.addTo(map);
+      }
+      el.dataset.basemap = key;
+      report();
     };
-    apply(basemap);
+
+    // « Réessayer » et retour du réseau : on revient au fournisseur choisi s'il avait été remplacé
+    retryRef.current = () => {
+      if (current !== primary) apply(primary);
+      else layers.forEach((l) => l.retryFailed());
+    };
+    const onOnline = () => {
+      if (current !== primary) apply(primary);
+      else report();
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', report);
+    apply(primary);
     return () => {
-      cancelled = true;
+      disposed = true;
+      clearTimeout(hintTimer);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', report);
       layers.forEach((l) => l.remove());
     };
-  }, [basemap]);
+  }, [basemap, stadiaApiKey]);
 
   // ----- Marqueurs -----
   useEffect(() => {
@@ -211,13 +253,17 @@ export default function MapView() {
         m.bindTooltip('', { direction: 'top', offset: [0, -size / 2 - 2], className: 'wm-tooltip', opacity: 1 });
         existing.set(p.id, m);
       } else {
-        m.setLatLng([p.lat, p.lng]);
-        m.setIcon(icon);
-        m.setZIndexOffset(z);
+        // Mise à jour minimale : seul ce qui a changé est touché (avec des milliers de marqueurs,
+        // reconstruire toutes les icônes à chaque sélection rendait la carte lente).
+        const ll = m.getLatLng();
+        if (ll.lat !== p.lat || ll.lng !== p.lng) m.setLatLng([p.lat, p.lng]);
+        if (m.options.icon !== icon) m.setIcon(icon);
+        if (m.options.zIndexOffset !== z) m.setZIndexOffset(z);
         m.off('click').on('click', onClick);
       }
-      m.setTooltipContent(escapeHtml(p.name));
+      const label = escapeHtml(p.name);
       const tt = m.getTooltip();
+      if (tt && tt.getContent() !== label) m.setTooltipContent(label);
       if (tt) tt.options.offset = L.point(0, -size / 2 - 2);
     }
     for (const [id, m] of existing) {
@@ -328,7 +374,33 @@ export default function MapView() {
     else if (mapCommand.type === 'fit') fitVisible(map, el, mapCommand.bounds, mapCommand.maxZoom ?? 12);
   }, [mapCommand]);
 
-  return <div ref={containerRef} className={`map${pickMode ? ' map--picking' : ''}`} data-testid="map" />;
+  return (
+    <>
+      <div ref={containerRef} className={`map${pickMode ? ' map--picking' : ''}`} data-testid="map" />
+      {tileStatus !== 'idle' && (
+        <div className={`map-status map-status--${tileStatus}`} data-testid="map-status" data-state={tileStatus} role="status" aria-live="polite">
+          {tileStatus === 'loading' && (
+            <>
+              <Loader2 size={14} className="spin" /> Chargement de la carte…
+            </>
+          )}
+          {tileStatus === 'offline' && (
+            <>
+              <WifiOff size={14} /> Hors connexion : la carte se complétera au retour du réseau
+            </>
+          )}
+          {tileStatus === 'error' && (
+            <>
+              <WifiOff size={14} /> Certaines zones de la carte n'ont pas pu être chargées
+              <button type="button" className="map-status__retry" onClick={() => retryRef.current()} data-testid="map-status-retry">
+                <RefreshCw size={13} /> Réessayer
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
 }
 
 function escapeHtml(s: string) {

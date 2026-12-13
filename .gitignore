@@ -9,9 +9,23 @@ __pycache__/
 *.user
 .vs/
 .env
+.env.*
 node_modules/
 artifacts/
 
-playwright-report/
+# Compilation de l'application de bureau (installateur publié dans la GitHub Release, pas dans Git)
+out/
+release/*.exe
+release/*.blockmap
+release/win-unpacked/
 
+# Rapports et résultats de tests
 playwright-report/
+playwright-report-desktop/
+test-results/
+
+# Données locales éventuelles (ne jamais publier)
+*.db
+*.db-wal
+*.db-shm
+*.log

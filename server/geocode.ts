@@ -2,7 +2,7 @@ import type { GeocodeResult } from '../shared/types.ts';
 
 const BASE = 'https://nominatim.openstreetmap.org';
 // Identifiant générique, sans donnée personnelle (politique d'usage Nominatim)
-const USER_AGENT = 'WorldMap/1.0 (application locale de carnet de voyage)';
+const USER_AGENT = 'WorldMap/2.0 (application locale de carnet de voyage)';
 const MIN_INTERVAL_MS = 1100;
 
 type FetchFn = typeof fetch;

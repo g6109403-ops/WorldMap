@@ -54,11 +54,12 @@ export default function SettingsPanel() {
             testId="setting-theme"
           />
         </Field>
-        <Field label="Fond de carte">
+        <Field label="Fond de carte" hint={basemapHint(settings.basemap, !!settings.stadiaApiKey)}>
           <select className="input" value={settings.basemap} onChange={(e) => updateSettings({ basemap: e.target.value as Basemap })} data-testid="setting-basemap">
             {BASEMAPS.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
           </select>
         </Field>
+        <StadiaKeyField value={settings.stadiaApiKey} onSave={(stadiaApiKey) => updateSettings({ stadiaApiKey })} />
       </section>
 
       <section className="settings-section">
@@ -131,6 +132,47 @@ export default function SettingsPanel() {
 
       <BackupSection dataDir={dataDir} />
     </Panel>
+  );
+}
+
+function basemapHint(basemap: Basemap, stadia: boolean): string {
+  if (basemap === 'osm') return 'OpenStreetMap standard.';
+  if (basemap === 'satellite') return 'Imagerie satellite Esri, avec les noms de lieux.';
+  return stadia
+    ? 'Fonds Stadia Maps « Alidade Smooth » (votre clé API). Secours automatique : OpenStreetMap.'
+    : 'Fonds OpenStreetMap (rendu sombre ou atténué selon le thème). Secours automatique : Esri.';
+}
+
+/** Clé Stadia Maps facultative : sans clé, Stadia n'autorise que le développement local. */
+function StadiaKeyField({ value, onSave }: { value: string; onSave: (v: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  const valid = /^[\w-]{0,100}$/.test(draft.trim());
+  const dirty = draft.trim() !== value;
+  return (
+    <Field
+      label="Clé API Stadia Maps (facultative)"
+      hint={
+        valid
+          ? 'Pour retrouver les fonds Stadia « Alidade Smooth » de la version 1 : créez une clé gratuite (usage personnel) sur stadiamaps.com, puis collez-la ici.'
+          : <span className="error">Clé invalide (lettres, chiffres, tirets).</span>
+      }
+    >
+      <div className="input-row">
+        <input
+          className={`input mono${valid ? '' : ' is-invalid'}`}
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          value={draft}
+          placeholder="Aucune clé : fonds OpenStreetMap"
+          onChange={(e) => setDraft(e.target.value)}
+          data-testid="setting-stadia-key"
+        />
+        <button type="button" className="btn btn--ghost btn--sm" disabled={!valid || !dirty} onClick={() => onSave(draft.trim())} data-testid="setting-stadia-save">
+          Enregistrer
+        </button>
+      </div>
+    </Field>
   );
 }
 

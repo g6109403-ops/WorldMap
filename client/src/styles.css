@@ -2046,6 +2046,70 @@ select.input {
   height: 30px;
 }
 
+.input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.input-row > .input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Rendus des fonds OpenStreetMap : sombre (thème sombre) et atténué (thème clair).
+   Filtre d'affichage uniquement : tuiles, attribution et données sont inchangées. */
+.wm-tiles--dark {
+  filter: grayscale(0.85) invert(1) hue-rotate(200deg) brightness(0.9) contrast(0.9);
+}
+.wm-tiles--muted {
+  filter: saturate(0.55) brightness(1.03) contrast(0.95);
+}
+
+/* Indicateur discret de chargement / d'erreur des tuiles */
+.map-status {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 850;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: calc(100% - 32px);
+  padding: 6px 12px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--shadow-sm);
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+  animation: fade-in 0.2s ease-out;
+}
+.map-status--error,
+.map-status--offline {
+  color: var(--warn);
+  border-color: var(--border-strong);
+}
+.map-status__retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  padding: 3px 9px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+}
+.map-status__retry:hover {
+  background: var(--surface-3);
+}
+
 .pick-hint {
   position: absolute;
   top: 72px;
